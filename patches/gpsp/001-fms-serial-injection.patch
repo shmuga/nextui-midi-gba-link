@@ -58,7 +58,7 @@ index a90d3a8..30e69ad 100644
 -
 -
 diff --git i/serial.c w/serial.c
-index 55bf2e1..9117cbe 100644
+index 55bf2e1..31aae5b 100644
 --- i/serial.c
 +++ w/serial.c
 @@ -64,6 +64,141 @@ static u32 get_serial_mode(u16 siocnt, u16 rcnt) {
@@ -188,9 +188,9 @@ index 55bf2e1..9117cbe 100644
 +    fms_serial_debug_log("defer_mode", value, siocnt, rcnt, mode, 0);
 +    return false;
 +  }
-+  if (!(siocnt & 0x4000)) {
++  if (!(siocnt & 0x0080) || !(siocnt & 0x4000)) {
 +    fms_serial_queue_push_front(value);
-+    fms_serial_debug_log("defer_irq_disabled", value, siocnt, rcnt, mode, 0);
++    fms_serial_debug_log("defer_not_armed", value, siocnt, rcnt, mode, 0);
 +    return false;
 +  }
 +

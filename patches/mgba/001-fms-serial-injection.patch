@@ -9,7 +9,7 @@ index 9e82b5d..072de79 100644
     local: *;
  };
 diff --git i/src/platform/libretro/libretro.c w/src/platform/libretro/libretro.c
-index 4b05a42..f4ddff6 100644
+index 4b05a42..6f1f592 100644
 --- i/src/platform/libretro/libretro.c
 +++ w/src/platform/libretro/libretro.c
 @@ -24,6 +24,8 @@
@@ -157,9 +157,9 @@ index 4b05a42..f4ddff6 100644
 +		fmsSerialDebugLog("defer_mode", value, gba);
 +		return;
 +	}
-+	if (!GBASIONormalIsIrq(gba->sio.siocnt)) {
++	if (!GBASIONormalIsStart(gba->sio.siocnt) || !GBASIONormalIsIrq(gba->sio.siocnt)) {
 +		fmsSerialQueuePushFront(value);
-+		fmsSerialDebugLog("defer_irq_disabled", value, gba);
++		fmsSerialDebugLog("defer_not_armed", value, gba);
 +		return;
 +	}
 +
