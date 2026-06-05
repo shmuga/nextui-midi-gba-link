@@ -10,6 +10,7 @@
 static void config_defaults(FmsMidiConfig* cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->enabled = 0;
+    cfg->mode = 0;
     cfg->midi_device_index = -1;
     cfg->clock_divider = 1;
     cfg->clock_multiplier = 1;
@@ -35,6 +36,7 @@ int config_load(FmsMidiConfig* cfg) {
     int value;
     while (fscanf(fp, "%63[^=]=%d\n", key, &value) == 2) {
         if (strcmp(key, "enabled") == 0) cfg->enabled = value ? 1 : 0;
+        else if (strcmp(key, "mode") == 0) cfg->mode = value ? 1 : 0;
         else if (strcmp(key, "midi_device_index") == 0) cfg->midi_device_index = value;
         else if (strcmp(key, "clock_divider") == 0) cfg->clock_divider = value > 0 ? value : 1;
         else if (strcmp(key, "clock_multiplier") == 0) cfg->clock_multiplier = value > 0 ? value : 1;
@@ -55,6 +57,7 @@ int config_save(const FmsMidiConfig* cfg) {
     }
 
     fprintf(fp, "enabled=%d\n", cfg->enabled ? 1 : 0);
+    fprintf(fp, "mode=%d\n", cfg->mode ? 1 : 0);
     fprintf(fp, "midi_device_index=%d\n", cfg->midi_device_index);
     fprintf(fp, "clock_divider=%d\n", cfg->clock_divider > 0 ? cfg->clock_divider : 1);
     fprintf(fp, "clock_multiplier=%d\n", cfg->clock_multiplier > 0 ? cfg->clock_multiplier : 1);

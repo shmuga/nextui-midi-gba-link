@@ -5,6 +5,7 @@
 
 typedef struct FmsMidiBridgeStatus {
     int enabled;
+    int mode;
     int midi_connected;
     int serial_hook;
     int midi_device_index;
@@ -28,6 +29,8 @@ int FmsMidiBridge_isEnabled(void);
 void FmsMidiBridge_getStatus(FmsMidiBridgeStatus* status);
 int FmsMidiBridge_listDevices(char names[][128], int max_names);
 void FmsMidiBridge_setDeviceIndex(int index);
+void FmsMidiBridge_setMode(int mode);
 void FmsMidiBridge_setSerialPushFn(int (*push_fn)(uint8_t value));
+void FmsMidiBridge_handleSerialOut(uint8_t value);
 
 #endif

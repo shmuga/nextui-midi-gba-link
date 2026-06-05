@@ -9,12 +9,13 @@
 static void print_status(const FmsMidiConfig* cfg) {
     printf("%s %s\n", APP_NAME, APP_VERSION);
     printf("enabled=%d\n", cfg->enabled);
+    printf("mode=%s\n", cfg->mode ? "gba_to_midi" : "midi_to_gba");
     printf("midi_device_index=%d\n", cfg->midi_device_index);
     printf("clock_divider=%d\n", cfg->clock_divider);
     printf("clock_multiplier=%d\n", cfg->clock_multiplier);
     printf("target_nextui=%s\n", FMS_NEXTUI_VERSION_ID);
     printf("\n");
-    printf("Runtime target: fms.gba set to SYNC GBA IN\n");
+    printf("Runtime target: FMS SYNC GBA IN for MIDI -> GBA, GBA OUT for GBA -> MIDI\n");
 }
 
 static void print_usage(const char* argv0) {

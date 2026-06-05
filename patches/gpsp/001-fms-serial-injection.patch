@@ -25,10 +25,10 @@ index f5e3bf2..c69d499 100644
  else
  	TARGET := $(TARGET_NAME)_libretro.dll
 diff --git i/libretro/libretro.c w/libretro/libretro.c
-index 5f02c09..dd119c6 100644
+index 5f02c09..9203e07 100644
 --- i/libretro/libretro.c
 +++ w/libretro/libretro.c
-@@ -97,6 +97,16 @@ static int rtc_mode = FEAT_AUTODETECT;
+@@ -97,6 +97,26 @@ static int rtc_mode = FEAT_AUTODETECT;
  static int rumble_mode = FEAT_AUTODETECT;
  static int serial_setting = SERIAL_MODE_AUTO;
  
@@ -42,26 +42,44 @@ index 5f02c09..dd119c6 100644
 +   return fms_serial_push_byte(value);
 +}
 +
++void gpsp_fms_serial_set_out_callback(void (*callback)(uint8_t value))
++{
++   fms_serial_set_out_callback(callback);
++}
++
++void fms_gba_serial_set_out_callback(void (*callback)(uint8_t value))
++{
++   fms_serial_set_out_callback(callback);
++}
++
  u32 idle_loop_target_pc = 0xFFFFFFFF;
  u32 translation_gate_target_pc[MAX_TRANSLATION_GATES];
  u32 translation_gate_targets = 0;
 diff --git i/link.T w/link.T
-index a90d3a8..30e69ad 100644
+index a90d3a8..cb29cd1 100644
 --- i/link.T
 +++ w/link.T
 @@ -1,6 +1,4 @@
  {
 -   global: retro_*;
-+   global: retro_*; gpsp_fms_serial_push_byte; fms_gba_serial_push_byte;
++   global: retro_*; gpsp_fms_serial_push_byte; fms_gba_serial_push_byte; gpsp_fms_serial_set_out_callback; fms_gba_serial_set_out_callback;
     local: *;
  };
 -
 -
 diff --git i/serial.c w/serial.c
-index 55bf2e1..31aae5b 100644
+index 55bf2e1..698a300 100644
 --- i/serial.c
 +++ w/serial.c
-@@ -64,6 +64,141 @@ static u32 get_serial_mode(u16 siocnt, u16 rcnt) {
+@@ -22,6 +22,7 @@
+ int serial_mode = SERIAL_MODE_AUTO;
+ 
+ static u32 serial_irq_cycles = 0;
++static void (*fms_serial_out_callback)(uint8_t value) = NULL;
+ 
+ /* Savestate accessors for the serial-IRQ scheduler. The pending-cycles
+  * counter must be persisted: without it, a state saved mid-transaction
+@@ -64,6 +65,150 @@ static u32 get_serial_mode(u16 siocnt, u16 rcnt) {
    }
  }
  
@@ -174,6 +192,15 @@ index 55bf2e1..31aae5b 100644
 +  return result;
 +}
 +
++void fms_serial_set_out_callback(void (*callback)(uint8_t value)) {
++  fms_serial_out_callback = callback;
++}
++
++static void fms_serial_notify_out(uint8_t value) {
++  if (fms_serial_out_callback)
++    fms_serial_out_callback(value);
++}
++
 +static bool fms_serial_deliver_queued(void) {
 +  uint8_t value;
 +  if (!fms_serial_queue_pop(&value))
@@ -203,7 +230,17 @@ index 55bf2e1..31aae5b 100644
  uint16_t serial_mul_siocnt() {
    // Calculate parent/child, ID and some other fields.
    uint16_t ret = 0x8 |                          // All GBAs ready.
-@@ -198,6 +333,9 @@ u32 serial_next_event() {
+@@ -185,6 +330,9 @@ cpu_alert_type write_siocnt(u16 value) {
+ 
+   // Update reg with its new value
+   write_ioreg(REG_SIOCNT, newval);
++  if (nwmode == SERIAL_MODE_NORMAL && (newval & 0x0080) && (newval & 0x0001) && !(newval & 0x1000)) {
++    fms_serial_notify_out((uint8_t)read_ioreg(REG_SIOMLT_SEND));
++  }
+ 
+   return CPU_ALERT_NONE;
+ }
+@@ -198,6 +346,9 @@ u32 serial_next_event() {
  
  // Account for consumed cycles and return if a serial IRQ should be raised.
  bool update_serial(unsigned cycles) {
@@ -213,24 +250,25 @@ index 55bf2e1..31aae5b 100644
    // Might wanna check if the connected device has some update (IRQ).
    switch (serial_mode) {
    case SERIAL_MODE_RFU:
-@@ -245,4 +383,3 @@ bool update_serial(unsigned cycles) {
+@@ -245,4 +396,3 @@ bool update_serial(unsigned cycles) {
  
    return false;
  }
 -
 diff --git i/serial.h w/serial.h
-index 9f8c3d0..9838500 100644
+index 9f8c3d0..c8d8d76 100644
 --- i/serial.h
 +++ w/serial.h
-@@ -34,6 +34,7 @@ cpu_alert_type write_rcnt(u16 value);
+@@ -34,6 +34,8 @@ cpu_alert_type write_rcnt(u16 value);
  // Serial IRQ interface
  u32 serial_next_event();
  bool update_serial(unsigned cycles);
 +int fms_serial_push_byte(uint8_t value);
++void fms_serial_set_out_callback(void (*callback)(uint8_t value));
  
  // Savestate accessors
  u32 serial_get_irq_cycles(void);
-@@ -64,4 +65,3 @@ u32 gbp_transfer(u32 value);
+@@ -64,4 +66,3 @@ u32 gbp_transfer(u32 value);
  void gbp_reset(void);
  u32 gbp_get_state(void);
  void gbp_set_state(u32 v);

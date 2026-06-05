@@ -10,6 +10,7 @@
 
 typedef struct {
     int enabled;
+    int mode;
     int midi_device_index;
     int clock_divider;
     int clock_multiplier;

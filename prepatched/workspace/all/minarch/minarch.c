@@ -6024,6 +6024,10 @@ void Core_open(const char* core_path, const char* tag_name) {
 	if (!serial_push_fn) serial_push_fn = (int (*)(uint8_t))dlsym(core.handle, "gpsp_fms_serial_push_byte");
 	if (!serial_push_fn) serial_push_fn = (int (*)(uint8_t))dlsym(core.handle, "mgba_fms_serial_push_byte");
 	FmsMidiBridge_setSerialPushFn(serial_push_fn);
+	void (*serial_out_fn)(void (*)(uint8_t)) = (void (*)(void (*)(uint8_t)))dlsym(core.handle, "fms_gba_serial_set_out_callback");
+	if (!serial_out_fn) serial_out_fn = (void (*)(void (*)(uint8_t)))dlsym(core.handle, "gpsp_fms_serial_set_out_callback");
+	if (!serial_out_fn) serial_out_fn = (void (*)(void (*)(uint8_t)))dlsym(core.handle, "mgba_fms_serial_set_out_callback");
+	if (serial_out_fn) serial_out_fn(FmsMidiBridge_handleSerialOut);
 	core.serialize_size = dlsym(core.handle, "retro_serialize_size");
 	core.serialize = dlsym(core.handle, "retro_serialize");
 	core.unserialize = dlsym(core.handle, "retro_unserialize");
@@ -7721,6 +7725,8 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 
 static int OptionFmsMidi_optionChanged(MenuList* list, int i) {
 	if (i == 0) {
+		FmsMidiBridge_setMode(list->items[i].value);
+	} else if (i == 1) {
 		FmsMidiBridge_setDeviceIndex(list->items[i].value - 1);
 	}
 	return MENU_CALLBACK_NOP;
@@ -7739,6 +7745,7 @@ static int OptionFmsMidi_openMenu(MenuList* list, int i) {
 	static char device_label_storage[17][128];
 	static char* device_labels[18];
 	static char device_paths[16][128];
+	static char* mode_labels[] = { "MIDI -> GBA", "GBA -> MIDI", NULL };
 	static char enabled_value[16];
 	static char connected_value[32];
 	static char hook_value[24];
@@ -7789,20 +7796,21 @@ static int OptionFmsMidi_openMenu(MenuList* list, int i) {
 	snprintf(queue_value, sizeof(queue_value), "%u", status.queue_len);
 
 	memset(items, 0, sizeof(items));
-	items[0] = (MenuItem){ "MIDI Device", "Select Auto or a specific raw MIDI device", device_labels, NULL, 0, status.midi_device_index + 1 };
-	if (items[0].value < 0 || items[0].value > device_count) items[0].value = 0;
-	items[1] = (MenuItem){ "Enabled", NULL, enabled_values, NULL, 0, 0 };
-	items[2] = (MenuItem){ "MIDI", NULL, connected_values, NULL, 0, 0 };
-	items[3] = (MenuItem){ "Device Path", NULL, path_values, NULL, 0, 0 };
-	items[4] = (MenuItem){ "GBA Hook", NULL, hook_values, NULL, 0, 0 };
-	items[5] = (MenuItem){ "Clock", NULL, clocks_values, NULL, 0, 0 };
-	items[6] = (MenuItem){ "Start", NULL, starts_values, NULL, 0, 0 };
-	items[7] = (MenuItem){ "Stop", NULL, stops_values, NULL, 0, 0 };
-	items[8] = (MenuItem){ "Coalesced", NULL, coalesced_values, NULL, 0, 0 };
-	items[9] = (MenuItem){ "Sent", NULL, sent_values, NULL, 0, 0 };
-	items[10] = (MenuItem){ "Dropped", NULL, dropped_values, NULL, 0, 0 };
-	items[11] = (MenuItem){ "Blocked", NULL, blocked_values, NULL, 0, 0 };
-	items[12] = (MenuItem){ "Queue", NULL, queue_values, NULL, 0, 0 };
+	items[0] = (MenuItem){ "Mode", NULL, mode_labels, NULL, 0, status.mode ? 1 : 0 };
+	items[1] = (MenuItem){ "MIDI Device", "Select Auto or a specific raw MIDI device", device_labels, NULL, 0, status.midi_device_index + 1 };
+	if (items[1].value < 0 || items[1].value > device_count) items[1].value = 0;
+	items[2] = (MenuItem){ "Enabled", NULL, enabled_values, NULL, 0, 0 };
+	items[3] = (MenuItem){ "MIDI", NULL, connected_values, NULL, 0, 0 };
+	items[4] = (MenuItem){ "Device Path", NULL, path_values, NULL, 0, 0 };
+	items[5] = (MenuItem){ "GBA Hook", NULL, hook_values, NULL, 0, 0 };
+	items[6] = (MenuItem){ "Clock", NULL, clocks_values, NULL, 0, 0 };
+	items[7] = (MenuItem){ "Start", NULL, starts_values, NULL, 0, 0 };
+	items[8] = (MenuItem){ "Stop", NULL, stops_values, NULL, 0, 0 };
+	items[9] = (MenuItem){ "Coalesced", NULL, coalesced_values, NULL, 0, 0 };
+	items[10] = (MenuItem){ "Sent", NULL, sent_values, NULL, 0, 0 };
+	items[11] = (MenuItem){ "Dropped", NULL, dropped_values, NULL, 0, 0 };
+	items[12] = (MenuItem){ "Blocked", NULL, blocked_values, NULL, 0, 0 };
+	items[13] = (MenuItem){ "Queue", NULL, queue_values, NULL, 0, 0 };
 	fms_menu.max_width = 0;
 
 	Menu_options(&fms_menu);

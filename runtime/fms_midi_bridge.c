@@ -30,11 +30,15 @@
 #define FMS_SYNC_START 0x02
 #define FMS_SYNC_STOP  0x03
 
+#define FMS_MODE_MIDI_TO_GBA 0
+#define FMS_MODE_GBA_TO_MIDI 1
+
 static struct {
     pthread_t thread;
     pthread_mutex_t mutex;
     volatile int running;
     volatile int enabled;
+    int mode;
     int midi_connected;
     int midi_device_index;
     int midi_device_count;
@@ -93,27 +97,45 @@ static void refresh_enabled_from_file(void) {
     bridge.enabled = file_exists(FMS_CONFIG_ENABLED_FILE);
 }
 
-static int config_read_device_index(void) {
+static void config_read_runtime(void) {
     FILE* fp = fopen(FMS_CONFIG_FILE, "r");
-    if (!fp) return -1;
+    int index = -1;
+    int mode = FMS_MODE_MIDI_TO_GBA;
+    if (!fp) {
+        pthread_mutex_lock(&bridge.mutex);
+        bridge.midi_device_index = index;
+        bridge.mode = mode;
+        pthread_mutex_unlock(&bridge.mutex);
+        return;
+    }
 
     char key[64];
     int value;
-    int index = -1;
     while (fscanf(fp, "%63[^=]=%d\n", key, &value) == 2) {
         if (strcmp(key, "midi_device_index") == 0) {
             index = value;
-            break;
+        } else if (strcmp(key, "mode") == 0) {
+            mode = value ? FMS_MODE_GBA_TO_MIDI : FMS_MODE_MIDI_TO_GBA;
         }
     }
     fclose(fp);
-    return index;
+
+    pthread_mutex_lock(&bridge.mutex);
+    bridge.midi_device_index = index;
+    bridge.mode = mode;
+    pthread_mutex_unlock(&bridge.mutex);
 }
 
-static void config_write_device_index(int index) {
+static void config_write_runtime(void) {
+    pthread_mutex_lock(&bridge.mutex);
+    int index = bridge.midi_device_index;
+    int mode = bridge.mode;
+    pthread_mutex_unlock(&bridge.mutex);
+
     FILE* fp = fopen(FMS_CONFIG_FILE, "w");
     if (!fp) return;
     fprintf(fp, "enabled=%d\n", file_exists(FMS_CONFIG_ENABLED_FILE) ? 1 : 0);
+    fprintf(fp, "mode=%d\n", mode ? 1 : 0);
     fprintf(fp, "midi_device_index=%d\n", index);
     fprintf(fp, "clock_divider=1\n");
     fprintf(fp, "clock_multiplier=1\n");
@@ -255,12 +277,14 @@ static int open_selected_raw_midi(void) {
     pthread_mutex_lock(&bridge.mutex);
     bridge.midi_device_count = count;
     int selected = bridge.midi_device_index;
+    int mode = bridge.mode;
     pthread_mutex_unlock(&bridge.mutex);
 
     if (selected >= count) selected = -1;
+    int flags = (mode == FMS_MODE_GBA_TO_MIDI) ? O_RDWR : O_RDONLY;
 
     if (selected >= 0) {
-        int fd = open(devices[selected], O_RDONLY | O_NONBLOCK);
+        int fd = open(devices[selected], flags | O_NONBLOCK);
         if (fd >= 0) {
             set_midi_connected(devices[selected]);
             bridge_log("midi_open index=%d path=%s", selected, devices[selected]);
@@ -269,7 +293,7 @@ static int open_selected_raw_midi(void) {
         bridge_log("midi_open_failed index=%d path=%s errno=%d", selected, devices[selected], errno);
     } else {
         for (int i = 0; i < count; i++) {
-            int fd = open(devices[i], O_RDONLY | O_NONBLOCK);
+            int fd = open(devices[i], flags | O_NONBLOCK);
             if (fd >= 0) {
                 set_midi_connected(devices[i]);
                 bridge_log("midi_open index=%d path=%s", i, devices[i]);
@@ -331,6 +355,21 @@ static void handle_midi_byte(uint8_t value) {
     }
 }
 
+static void send_midi_realtime(uint8_t value) {
+    pthread_mutex_lock(&bridge.mutex);
+    if (bridge.midi_fd < 0) {
+        bridge.blocked_count++;
+        pthread_mutex_unlock(&bridge.mutex);
+        return;
+    }
+    if (write(bridge.midi_fd, &value, 1) == 1) {
+        bridge.sent_count++;
+    } else {
+        bridge.blocked_count++;
+    }
+    pthread_mutex_unlock(&bridge.mutex);
+}
+
 static void* midi_thread_main(void* arg) {
     (void)arg;
     unsigned enabled_poll = 0;
@@ -359,6 +398,15 @@ static void* midi_thread_main(void* arg) {
                 usleep(500000);
                 continue;
             }
+        }
+
+        pthread_mutex_lock(&bridge.mutex);
+        int mode = bridge.mode;
+        pthread_mutex_unlock(&bridge.mutex);
+
+        if (mode == FMS_MODE_GBA_TO_MIDI) {
+            usleep(10000);
+            continue;
         }
 
         struct pollfd pfd = {
@@ -413,7 +461,7 @@ void FmsMidiBridge_init(void) {
 
     bridge.running = 1;
     refresh_enabled_from_file();
-    bridge.midi_device_index = config_read_device_index();
+    config_read_runtime();
     bridge_log("init enabled=%d midi_device_index=%d", bridge.enabled, bridge.midi_device_index);
     pthread_create(&bridge.thread, NULL, midi_thread_main, NULL);
 }
@@ -446,6 +494,7 @@ void FmsMidiBridge_update(void) {
     bridge.frame_count++;
     if (!bridge.enabled) return;
     if (!bridge.serial_push_fn) return;
+    if (bridge.mode != FMS_MODE_MIDI_TO_GBA) return;
 
     while (sent < 64 && queue_peek(&value)) {
         int push_result = bridge.serial_push_fn(value);
@@ -485,6 +534,7 @@ void FmsMidiBridge_getStatus(FmsMidiBridgeStatus* status) {
     pthread_mutex_lock(&bridge.mutex);
     memset(status, 0, sizeof(*status));
     status->enabled = bridge.enabled;
+    status->mode = bridge.mode;
     status->midi_connected = bridge.midi_connected;
     status->serial_hook = bridge.serial_push_fn != NULL;
     status->midi_device_index = bridge.midi_device_index;
@@ -518,8 +568,29 @@ void FmsMidiBridge_setDeviceIndex(int index) {
     }
     pthread_mutex_unlock(&bridge.mutex);
 
-    config_write_device_index(index);
+    config_write_runtime();
     bridge_log("midi_select index=%d", index);
+}
+
+void FmsMidiBridge_setMode(int mode) {
+    pthread_mutex_lock(&bridge.mutex);
+    mode = mode ? FMS_MODE_GBA_TO_MIDI : FMS_MODE_MIDI_TO_GBA;
+    if (bridge.mode == mode) {
+        pthread_mutex_unlock(&bridge.mutex);
+        return;
+    }
+    bridge.mode = mode;
+    queue_clear_locked();
+    if (bridge.midi_fd >= 0) {
+        close(bridge.midi_fd);
+        bridge.midi_fd = -1;
+        bridge.midi_connected = 0;
+        bridge.midi_path[0] = '\0';
+    }
+    pthread_mutex_unlock(&bridge.mutex);
+
+    config_write_runtime();
+    bridge_log("mode_select mode=%d", mode);
 }
 
 void FmsMidiBridge_setSerialPushFn(int (*push_fn)(uint8_t value)) {
@@ -527,4 +598,30 @@ void FmsMidiBridge_setSerialPushFn(int (*push_fn)(uint8_t value)) {
     bridge.serial_push_fn = push_fn;
     pthread_mutex_unlock(&bridge.mutex);
     bridge_log("serial_hook %s", push_fn ? "available" : "missing");
+}
+
+void FmsMidiBridge_handleSerialOut(uint8_t value) {
+    pthread_mutex_lock(&bridge.mutex);
+    int enabled = bridge.enabled;
+    int mode = bridge.mode;
+    pthread_mutex_unlock(&bridge.mutex);
+
+    if (!enabled || mode != FMS_MODE_GBA_TO_MIDI) return;
+
+    switch (value) {
+    case FMS_SYNC_CLOCK:
+        bridge.midi_clock_count++;
+        send_midi_realtime(MIDI_CLOCK);
+        break;
+    case FMS_SYNC_START:
+        bridge.midi_start_count++;
+        send_midi_realtime(MIDI_START);
+        break;
+    case FMS_SYNC_STOP:
+        bridge.midi_stop_count++;
+        send_midi_realtime(MIDI_STOP);
+        break;
+    default:
+        break;
+    }
 }

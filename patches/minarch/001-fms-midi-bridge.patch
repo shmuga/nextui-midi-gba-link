@@ -30,7 +30,7 @@ index cb389dd9..f2aec798 100644
 \ No newline at end of file
 +	rm -f $(OBJECTS) $(LIBRARY)
 diff --git i/workspace/all/minarch/minarch.c w/workspace/all/minarch/minarch.c
-index fd0402a1..66fb55d0 100644
+index fd0402a1..745f4075 100644
 --- i/workspace/all/minarch/minarch.c
 +++ w/workspace/all/minarch/minarch.c
 @@ -28,6 +28,7 @@
@@ -41,7 +41,7 @@ index fd0402a1..66fb55d0 100644
  #include "ra_integration.h"
  #include "ra_badges.h"
  #include <dirent.h>
-@@ -6019,6 +6020,10 @@ void Core_open(const char* core_path, const char* tag_name) {
+@@ -6019,6 +6020,14 @@ void Core_open(const char* core_path, const char* tag_name) {
  	core.set_controller_port_device = dlsym(core.handle, "retro_set_controller_port_device");
  	core.reset = dlsym(core.handle, "retro_reset");
  	core.run = dlsym(core.handle, "retro_run");
@@ -49,10 +49,14 @@ index fd0402a1..66fb55d0 100644
 +	if (!serial_push_fn) serial_push_fn = (int (*)(uint8_t))dlsym(core.handle, "gpsp_fms_serial_push_byte");
 +	if (!serial_push_fn) serial_push_fn = (int (*)(uint8_t))dlsym(core.handle, "mgba_fms_serial_push_byte");
 +	FmsMidiBridge_setSerialPushFn(serial_push_fn);
++	void (*serial_out_fn)(void (*)(uint8_t)) = (void (*)(void (*)(uint8_t)))dlsym(core.handle, "fms_gba_serial_set_out_callback");
++	if (!serial_out_fn) serial_out_fn = (void (*)(void (*)(uint8_t)))dlsym(core.handle, "gpsp_fms_serial_set_out_callback");
++	if (!serial_out_fn) serial_out_fn = (void (*)(void (*)(uint8_t)))dlsym(core.handle, "mgba_fms_serial_set_out_callback");
++	if (serial_out_fn) serial_out_fn(FmsMidiBridge_handleSerialOut);
  	core.serialize_size = dlsym(core.handle, "retro_serialize_size");
  	core.serialize = dlsym(core.handle, "retro_serialize");
  	core.unserialize = dlsym(core.handle, "retro_unserialize");
-@@ -6080,6 +6085,7 @@ void Core_open(const char* core_path, const char* tag_name) {
+@@ -6080,6 +6089,7 @@ void Core_open(const char* core_path, const char* tag_name) {
  }
  void Core_init(void) {
  	LOG_info("Core_init\n");
@@ -60,7 +64,7 @@ index fd0402a1..66fb55d0 100644
  	core.init();
  	core.initialized = 1;
  }
-@@ -6153,6 +6159,7 @@ void Core_quit(void) {
+@@ -6153,6 +6163,7 @@ void Core_quit(void) {
  		RTC_write();
  		core.unload_game();
  		core.deinit();
@@ -68,7 +72,7 @@ index fd0402a1..66fb55d0 100644
  		core.initialized = 0;
  	}
  }
-@@ -6160,6 +6167,61 @@ void Core_close(void) {
+@@ -6160,6 +6171,61 @@ void Core_close(void) {
  	if (core.handle) dlclose(core.handle);
  }
  
@@ -130,12 +134,14 @@ index fd0402a1..66fb55d0 100644
  ///////////////////////////////////////
  
  #define MENU_ITEM_COUNT 5
-@@ -7657,6 +7719,96 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
+@@ -7657,6 +7723,100 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
  	return MENU_CALLBACK_NOP;
  }
  
 +static int OptionFmsMidi_optionChanged(MenuList* list, int i) {
 +	if (i == 0) {
++		FmsMidiBridge_setMode(list->items[i].value);
++	} else if (i == 1) {
 +		FmsMidiBridge_setDeviceIndex(list->items[i].value - 1);
 +	}
 +	return MENU_CALLBACK_NOP;
@@ -154,6 +160,7 @@ index fd0402a1..66fb55d0 100644
 +	static char device_label_storage[17][128];
 +	static char* device_labels[18];
 +	static char device_paths[16][128];
++	static char* mode_labels[] = { "MIDI -> GBA", "GBA -> MIDI", NULL };
 +	static char enabled_value[16];
 +	static char connected_value[32];
 +	static char hook_value[24];
@@ -204,20 +211,21 @@ index fd0402a1..66fb55d0 100644
 +	snprintf(queue_value, sizeof(queue_value), "%u", status.queue_len);
 +
 +	memset(items, 0, sizeof(items));
-+	items[0] = (MenuItem){ "MIDI Device", "Select Auto or a specific raw MIDI device", device_labels, NULL, 0, status.midi_device_index + 1 };
-+	if (items[0].value < 0 || items[0].value > device_count) items[0].value = 0;
-+	items[1] = (MenuItem){ "Enabled", NULL, enabled_values, NULL, 0, 0 };
-+	items[2] = (MenuItem){ "MIDI", NULL, connected_values, NULL, 0, 0 };
-+	items[3] = (MenuItem){ "Device Path", NULL, path_values, NULL, 0, 0 };
-+	items[4] = (MenuItem){ "GBA Hook", NULL, hook_values, NULL, 0, 0 };
-+	items[5] = (MenuItem){ "Clock", NULL, clocks_values, NULL, 0, 0 };
-+	items[6] = (MenuItem){ "Start", NULL, starts_values, NULL, 0, 0 };
-+	items[7] = (MenuItem){ "Stop", NULL, stops_values, NULL, 0, 0 };
-+	items[8] = (MenuItem){ "Coalesced", NULL, coalesced_values, NULL, 0, 0 };
-+	items[9] = (MenuItem){ "Sent", NULL, sent_values, NULL, 0, 0 };
-+	items[10] = (MenuItem){ "Dropped", NULL, dropped_values, NULL, 0, 0 };
-+	items[11] = (MenuItem){ "Blocked", NULL, blocked_values, NULL, 0, 0 };
-+	items[12] = (MenuItem){ "Queue", NULL, queue_values, NULL, 0, 0 };
++	items[0] = (MenuItem){ "Mode", NULL, mode_labels, NULL, 0, status.mode ? 1 : 0 };
++	items[1] = (MenuItem){ "MIDI Device", "Select Auto or a specific raw MIDI device", device_labels, NULL, 0, status.midi_device_index + 1 };
++	if (items[1].value < 0 || items[1].value > device_count) items[1].value = 0;
++	items[2] = (MenuItem){ "Enabled", NULL, enabled_values, NULL, 0, 0 };
++	items[3] = (MenuItem){ "MIDI", NULL, connected_values, NULL, 0, 0 };
++	items[4] = (MenuItem){ "Device Path", NULL, path_values, NULL, 0, 0 };
++	items[5] = (MenuItem){ "GBA Hook", NULL, hook_values, NULL, 0, 0 };
++	items[6] = (MenuItem){ "Clock", NULL, clocks_values, NULL, 0, 0 };
++	items[7] = (MenuItem){ "Start", NULL, starts_values, NULL, 0, 0 };
++	items[8] = (MenuItem){ "Stop", NULL, stops_values, NULL, 0, 0 };
++	items[9] = (MenuItem){ "Coalesced", NULL, coalesced_values, NULL, 0, 0 };
++	items[10] = (MenuItem){ "Sent", NULL, sent_values, NULL, 0, 0 };
++	items[11] = (MenuItem){ "Dropped", NULL, dropped_values, NULL, 0, 0 };
++	items[12] = (MenuItem){ "Blocked", NULL, blocked_values, NULL, 0, 0 };
++	items[13] = (MenuItem){ "Queue", NULL, queue_values, NULL, 0, 0 };
 +	fms_menu.max_width = 0;
 +
 +	Menu_options(&fms_menu);
@@ -227,7 +235,7 @@ index fd0402a1..66fb55d0 100644
  static MenuList options_menu = {
  	.type = MENU_LIST,
  	.items = (MenuItem[]) {
-@@ -7666,33 +7818,35 @@ static MenuList options_menu = {
+@@ -7666,33 +7826,35 @@ static MenuList options_menu = {
  		{"Cheats",.on_confirm=OptionCheats_openMenu},
  		{"Controls",.on_confirm=OptionControls_openMenu},
  		{"Shortcuts",.on_confirm=OptionShortcuts_openMenu},
@@ -275,7 +283,7 @@ index fd0402a1..66fb55d0 100644
  	}
  }
  
-@@ -7710,11 +7864,11 @@ static void OptionAchievements_updateDesc(void) {
+@@ -7710,11 +7872,11 @@ static void OptionAchievements_updateDesc(void) {
  		RA_getAchievementSummary(&unlocked, &total);
  		if (total > 0) {
  			snprintf(ach_desc_buffer, sizeof(ach_desc_buffer), "%u / %u unlocked", unlocked, total);
@@ -289,7 +297,7 @@ index fd0402a1..66fb55d0 100644
  }
  
  #define OPTION_PADDING 8
-@@ -8880,7 +9034,7 @@ static void run_frame(void) {
+@@ -8880,7 +9042,7 @@ static void run_frame(void) {
  			// Actually stepped back - run one frame to render the restored state
  			rewinding = 1;
  			fast_forward = 0;
@@ -298,7 +306,7 @@ index fd0402a1..66fb55d0 100644
  		}
  		else if (rewind_result == REWIND_STEP_CADENCE) {
  			// Waiting for cadence - don't run core, just re-render current frame
-@@ -8909,7 +9063,7 @@ static void run_frame(void) {
+@@ -8909,7 +9071,7 @@ static void run_frame(void) {
  					Rewind_sync_encode_state();
  				}
  				rewinding = 0;
@@ -307,7 +315,7 @@ index fd0402a1..66fb55d0 100644
  				Rewind_push(0);
  			}
  		}
-@@ -8923,7 +9077,7 @@ static void run_frame(void) {
+@@ -8923,7 +9085,7 @@ static void run_frame(void) {
  			ff_paused_by_rewind_hold = 0;
  		}
  
@@ -316,7 +324,7 @@ index fd0402a1..66fb55d0 100644
  		Rewind_push(0);
  	}
  	limitFF();
-@@ -9102,6 +9256,7 @@ int main(int argc , char* argv[]) {
+@@ -9102,6 +9264,7 @@ int main(int argc , char* argv[]) {
  		
  		// Update and render notifications overlay
  		Notification_update(SDL_GetTicks());

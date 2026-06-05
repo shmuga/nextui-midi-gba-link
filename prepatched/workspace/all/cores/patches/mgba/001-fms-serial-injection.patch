@@ -1,29 +1,30 @@
 diff --git i/link.T w/link.T
-index 9e82b5d..072de79 100644
+index 9e82b5d..577d520 100644
 --- i/link.T
 +++ w/link.T
 @@ -1,4 +1,4 @@
  {
 -   global: retro_*;
-+   global: retro_*; fms_gba_serial_push_byte; mgba_fms_serial_push_byte;
++   global: retro_*; fms_gba_serial_push_byte; mgba_fms_serial_push_byte; fms_gba_serial_set_out_callback; mgba_fms_serial_set_out_callback;
     local: *;
  };
 diff --git i/src/gba/sio.c w/src/gba/sio.c
-index 349c2af..ab7ecf6 100644
+index 349c2af..da44282 100644
 --- i/src/gba/sio.c
 +++ w/src/gba/sio.c
-@@ -9,6 +9,10 @@
+@@ -9,6 +9,11 @@
  #include <mgba/internal/gba/io.h>
  #include <mgba/internal/gba/sio/gbp.h>
  
 +#ifdef __LIBRETRO__
 +bool mgba_fms_serial_pop_byte(uint8_t* value);
++void mgba_fms_serial_tx_byte(uint8_t value);
 +#endif
 +
  mLOG_DEFINE_CATEGORY(GBA_SIO, "GBA Serial I/O", "gba.sio");
  
  static const int GBASIOCyclesPerTransfer[4][MAX_GBAS] = {
-@@ -239,6 +243,15 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
+@@ -239,6 +244,18 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
  		}
  	}
  	sio->siocnt = value;
@@ -35,12 +36,15 @@ index 349c2af..ab7ecf6 100644
 +			GBASIONormal8FinishTransfer(sio, fmsData, 0);
 +		}
 +	}
++	if (sio->mode == GBA_SIO_NORMAL_8 && GBASIONormalIsStart(sio->siocnt) && GBASIONormalIsInternalSc(sio->siocnt) && !GBASIONormalIsLength(sio->siocnt)) {
++		mgba_fms_serial_tx_byte((uint8_t)sio->p->memory.io[GBA_REG(SIODATA8)]);
++	}
 +#endif
  }
  
  uint16_t GBASIOWriteRegister(struct GBASIO* sio, uint32_t address, uint16_t value) {
 diff --git i/src/platform/libretro/libretro.c w/src/platform/libretro/libretro.c
-index 4b05a42..1925fd0 100644
+index 4b05a42..4f96207 100644
 --- i/src/platform/libretro/libretro.c
 +++ w/src/platform/libretro/libretro.c
 @@ -24,6 +24,8 @@
@@ -52,7 +56,7 @@ index 4b05a42..1925fd0 100644
  #endif
  #include <mgba-util/memory.h>
  #include <mgba-util/vfs.h>
-@@ -86,6 +88,152 @@ static int32_t _readGyroZ(struct mRotationSource* source);
+@@ -86,6 +88,167 @@ static int32_t _readGyroZ(struct mRotationSource* source);
  static void _setupMaps(struct mCore* core);
  
  static struct mCore* core;
@@ -67,6 +71,7 @@ index 4b05a42..1925fd0 100644
 +static unsigned fmsSerialQueueHead;
 +static unsigned fmsSerialQueueTail;
 +static unsigned fmsSerialQueueCount;
++static void (*fmsSerialOutCallback)(uint8_t value);
 +
 +static void fmsSerialQueueLockAcquire(void) {
 +	while (__sync_lock_test_and_set(&fmsSerialQueueLock, 1)) {}
@@ -172,6 +177,20 @@ index 4b05a42..1925fd0 100644
 +	return mgba_fms_serial_push_byte(value);
 +}
 +
++void mgba_fms_serial_set_out_callback(void (*callback)(uint8_t value)) {
++	fmsSerialOutCallback = callback;
++}
++
++void fms_gba_serial_set_out_callback(void (*callback)(uint8_t value)) {
++	mgba_fms_serial_set_out_callback(callback);
++}
++
++void mgba_fms_serial_tx_byte(uint8_t value) {
++	if (fmsSerialOutCallback) {
++		fmsSerialOutCallback(value);
++	}
++}
++
 +bool mgba_fms_serial_pop_byte(uint8_t* value) {
 +	return fmsSerialQueuePop(value);
 +}
@@ -205,7 +224,7 @@ index 4b05a42..1925fd0 100644
  static mColor* outputBuffer = NULL;
  struct mAudioBuffer audioResampleBuffer;
  struct mAudioResampler audioResampler;
-@@ -1683,7 +1831,13 @@ void retro_run(void) {
+@@ -1683,7 +1846,13 @@ void retro_run(void) {
        updateAudioLatency = false;
     }
  
