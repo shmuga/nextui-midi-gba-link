@@ -1,0 +1,9 @@
+{
+  "name": "FMS MIDI Sync",
+  "type": "TOOL",
+  "description": "USB MIDI clock bridge for fms.gba via GBA link sync.",
+  "author": "fms-midi",
+  "repo_url": "",
+  "version": "0.1.0",
+  "launch": "launch.sh"
+}

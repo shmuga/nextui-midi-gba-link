@@ -1,0 +1,9 @@
+.DS_Store
+**/.DS_Store
+
+# Build/package outputs
+/bin/
+/dist/
+
+# Runtime state from installed paks
+/state/
