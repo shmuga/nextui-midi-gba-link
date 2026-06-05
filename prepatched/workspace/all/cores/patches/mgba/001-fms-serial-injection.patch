@@ -9,7 +9,7 @@ index 9e82b5d..072de79 100644
     local: *;
  };
 diff --git i/src/platform/libretro/libretro.c w/src/platform/libretro/libretro.c
-index 4b05a42..6f1f592 100644
+index 4b05a42..f6d7722 100644
 --- i/src/platform/libretro/libretro.c
 +++ w/src/platform/libretro/libretro.c
 @@ -24,6 +24,8 @@
@@ -170,7 +170,7 @@ index 4b05a42..6f1f592 100644
  static mColor* outputBuffer = NULL;
  struct mAudioBuffer audioResampleBuffer;
  struct mAudioResampler audioResampler;
-@@ -1683,6 +1827,9 @@ void retro_run(void) {
+@@ -1683,7 +1827,13 @@ void retro_run(void) {
        updateAudioLatency = false;
     }
  
@@ -178,5 +178,9 @@ index 4b05a42..6f1f592 100644
 +	fmsSerialDeliverQueued();
 +#endif
  	core->runFrame(core);
++#ifdef M_CORE_GBA
++	fmsSerialDeliverQueued();
++#endif
  	unsigned width, height;
  	core->currentVideoSize(core, &width, &height);
+ 

@@ -17,6 +17,9 @@
 #define FMS_BRIDGE_LOG_FILE "/mnt/SDCARD/.userdata/shared/fms-midi-sync/bridge.log"
 #define FMS_MIDI_QUEUE_SIZE 1024
 #define FMS_MIDI_MAX_DEVICES 16
+#ifndef FMS_MIDI_DEBUG
+#define FMS_MIDI_DEBUG 0
+#endif
 
 #define MIDI_CLOCK    0xf8
 #define MIDI_START    0xfa
@@ -57,7 +60,8 @@ static struct {
     .midi_fd = -1,
 };
 
-static void bridge_log(const char* fmt, ...) {
+#if FMS_MIDI_DEBUG
+static void bridge_log_impl(const char* fmt, ...) {
     FILE* fp = fopen(FMS_BRIDGE_LOG_FILE, "a");
     if (!fp) return;
 
@@ -76,9 +80,17 @@ static void bridge_log(const char* fmt, ...) {
     fputc('\n', fp);
     fclose(fp);
 }
+#define bridge_log(...) bridge_log_impl(__VA_ARGS__)
+#else
+#define bridge_log(...) do {} while (0)
+#endif
 
 static int file_exists(const char* path) {
     return access(path, F_OK) == 0;
+}
+
+static void refresh_enabled_from_file(void) {
+    bridge.enabled = file_exists(FMS_CONFIG_ENABLED_FILE);
 }
 
 static int config_read_device_index(void) {
@@ -197,6 +209,16 @@ static void queue_drop(void) {
     pthread_mutex_unlock(&bridge.mutex);
 }
 
+static int try_push_serial(uint8_t value) {
+    int (*push_fn)(uint8_t value);
+    pthread_mutex_lock(&bridge.mutex);
+    push_fn = bridge.serial_push_fn;
+    pthread_mutex_unlock(&bridge.mutex);
+
+    if (!push_fn) return 0;
+    return push_fn(value) > 0;
+}
+
 static int add_device(char names[][128], int count, int max_names, const char* path) {
     if (!path || !path[0] || count >= max_names) return count;
     for (int i = 0; i < count; i++) {
@@ -265,27 +287,44 @@ static int open_selected_raw_midi(void) {
 
 static void handle_midi_byte(uint8_t value) {
     bridge.raw_byte_count++;
-    if (bridge.raw_byte_count <= 64) {
-        bridge_log("midi_raw byte=%02x count=%llu",
-                   value, (unsigned long long)bridge.raw_byte_count);
-    }
 
     switch (value) {
     case MIDI_START:
     case MIDI_CONTINUE:
-        queue_push_transport(FMS_SYNC_START);
         bridge.midi_start_count++;
-        bridge_log("midi_%s -> fms_start queue=%u",
-                   value == MIDI_START ? "start" : "continue", queue_len());
+        pthread_mutex_lock(&bridge.mutex);
+        queue_clear_locked();
+        pthread_mutex_unlock(&bridge.mutex);
+        if (try_push_serial(FMS_SYNC_START)) {
+            bridge.sent_count++;
+            bridge_log("midi_%s -> fms_start direct",
+                       value == MIDI_START ? "start" : "continue");
+        } else {
+            queue_push_transport(FMS_SYNC_START);
+            bridge_log("midi_%s -> fms_start queue=%u",
+                       value == MIDI_START ? "start" : "continue", queue_len());
+        }
         break;
     case MIDI_CLOCK:
-        queue_push_clock();
         bridge.midi_clock_count++;
+        if (try_push_serial(FMS_SYNC_CLOCK)) {
+            bridge.sent_count++;
+        } else {
+            queue_push_clock();
+        }
         break;
     case MIDI_STOP:
-        queue_push_transport(FMS_SYNC_STOP);
         bridge.midi_stop_count++;
-        bridge_log("midi_stop -> fms_stop queue=%u", queue_len());
+        pthread_mutex_lock(&bridge.mutex);
+        queue_clear_locked();
+        pthread_mutex_unlock(&bridge.mutex);
+        if (try_push_serial(FMS_SYNC_STOP)) {
+            bridge.sent_count++;
+            bridge_log("midi_stop -> fms_stop direct");
+        } else {
+            queue_push_transport(FMS_SYNC_STOP);
+            bridge_log("midi_stop -> fms_stop queue=%u", queue_len());
+        }
         break;
     default:
         break;
@@ -294,9 +333,13 @@ static void handle_midi_byte(uint8_t value) {
 
 static void* midi_thread_main(void* arg) {
     (void)arg;
+    unsigned enabled_poll = 0;
 
     while (bridge.running) {
-        bridge.enabled = file_exists(FMS_CONFIG_ENABLED_FILE);
+        if (enabled_poll == 0) {
+            refresh_enabled_from_file();
+        }
+        enabled_poll = (enabled_poll + 1) % 8;
 
         if (!bridge.enabled) {
             if (bridge.midi_fd >= 0) {
@@ -306,6 +349,7 @@ static void* midi_thread_main(void* arg) {
                 set_midi_connected(NULL);
             }
             usleep(250000);
+            enabled_poll = 0;
             continue;
         }
 
@@ -368,7 +412,7 @@ void FmsMidiBridge_init(void) {
     initialized = 1;
 
     bridge.running = 1;
-    bridge.enabled = file_exists(FMS_CONFIG_ENABLED_FILE);
+    refresh_enabled_from_file();
     bridge.midi_device_index = config_read_device_index();
     bridge_log("init enabled=%d midi_device_index=%d", bridge.enabled, bridge.midi_device_index);
     pthread_create(&bridge.thread, NULL, midi_thread_main, NULL);
@@ -400,7 +444,6 @@ void FmsMidiBridge_update(void) {
     int sent = 0;
 
     bridge.frame_count++;
-    bridge.enabled = file_exists(FMS_CONFIG_ENABLED_FILE);
     if (!bridge.enabled) return;
     if (!bridge.serial_push_fn) return;
 
