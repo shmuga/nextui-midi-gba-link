@@ -8,8 +8,39 @@ index 9e82b5d..072de79 100644
 +   global: retro_*; fms_gba_serial_push_byte; mgba_fms_serial_push_byte;
     local: *;
  };
+diff --git i/src/gba/sio.c w/src/gba/sio.c
+index 349c2af..ab7ecf6 100644
+--- i/src/gba/sio.c
++++ w/src/gba/sio.c
+@@ -9,6 +9,10 @@
+ #include <mgba/internal/gba/io.h>
+ #include <mgba/internal/gba/sio/gbp.h>
+ 
++#ifdef __LIBRETRO__
++bool mgba_fms_serial_pop_byte(uint8_t* value);
++#endif
++
+ mLOG_DEFINE_CATEGORY(GBA_SIO, "GBA Serial I/O", "gba.sio");
+ 
+ static const int GBASIOCyclesPerTransfer[4][MAX_GBAS] = {
+@@ -239,6 +243,15 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
+ 		}
+ 	}
+ 	sio->siocnt = value;
++#ifdef __LIBRETRO__
++	if (sio->mode == GBA_SIO_NORMAL_8 && GBASIONormalIsStart(sio->siocnt) && GBASIONormalIsIrq(sio->siocnt)) {
++		uint8_t fmsData;
++		if (mgba_fms_serial_pop_byte(&fmsData)) {
++			mTimingDeschedule(&sio->p->timing, &sio->completeEvent);
++			GBASIONormal8FinishTransfer(sio, fmsData, 0);
++		}
++	}
++#endif
+ }
+ 
+ uint16_t GBASIOWriteRegister(struct GBASIO* sio, uint32_t address, uint16_t value) {
 diff --git i/src/platform/libretro/libretro.c w/src/platform/libretro/libretro.c
-index 4b05a42..f6d7722 100644
+index 4b05a42..1925fd0 100644
 --- i/src/platform/libretro/libretro.c
 +++ w/src/platform/libretro/libretro.c
 @@ -24,6 +24,8 @@
@@ -21,7 +52,7 @@ index 4b05a42..f6d7722 100644
  #endif
  #include <mgba-util/memory.h>
  #include <mgba-util/vfs.h>
-@@ -86,6 +88,148 @@ static int32_t _readGyroZ(struct mRotationSource* source);
+@@ -86,6 +88,152 @@ static int32_t _readGyroZ(struct mRotationSource* source);
  static void _setupMaps(struct mCore* core);
  
  static struct mCore* core;
@@ -141,6 +172,10 @@ index 4b05a42..f6d7722 100644
 +	return mgba_fms_serial_push_byte(value);
 +}
 +
++bool mgba_fms_serial_pop_byte(uint8_t* value) {
++	return fmsSerialQueuePop(value);
++}
++
 +static void fmsSerialDeliverQueued(void) {
 +	if (!core || core->platform(core) != mPLATFORM_GBA) {
 +		return;
@@ -170,7 +205,7 @@ index 4b05a42..f6d7722 100644
  static mColor* outputBuffer = NULL;
  struct mAudioBuffer audioResampleBuffer;
  struct mAudioResampler audioResampler;
-@@ -1683,7 +1827,13 @@ void retro_run(void) {
+@@ -1683,7 +1831,13 @@ void retro_run(void) {
        updateAudioLatency = false;
     }
  
